@@ -150,6 +150,7 @@ class NetworkDiagramGenerator(AsyncInjectable):
         Graph(
             edges,
             node_layout=node_layout,
+            edge_layout="straight",
             node_color=node_color,
             node_shape=node_shape,
             node_size=node_size,
@@ -225,15 +226,16 @@ class NetworkDiagramGenerator(AsyncInjectable):
         names = list(names)
         if not names:
             return {}
-        suffix = self._shared_suffix(names)
+        suffix_parts = self._shared_suffix_parts(names)
+        suffix_len = len(suffix_parts)
         mapping: Dict[str, str] = {}
         counts: Dict[str, int] = {}
         for name in names:
             short = name
-            if suffix and name.endswith(suffix):
-                short = name[: -len(suffix)]
-                if short.endswith("."):
-                    short = short[:-1]
+            if suffix_len and self._ends_with_parts(name, suffix_parts):
+                host_parts = name.split(".")[:-suffix_len]
+                if host_parts:
+                    short = ".".join(host_parts)
             short = short or name
             mapping[name] = short
             counts[short] = counts.get(short, 0) + 1
@@ -242,13 +244,13 @@ class NetworkDiagramGenerator(AsyncInjectable):
                 mapping[original] = original
         return mapping
 
-    def _shared_suffix(self, names: List[str]) -> str:
+    def _shared_suffix_parts(self, names: List[str]) -> List[str]:
         names = [n for n in names if n]
         if not names:
-            return ""
+            return []
         split_names = [name.split(".") for name in names]
         if any(len(parts) < 2 for parts in split_names):
-            return ""
+            return []
         min_len = min(len(parts) for parts in split_names)
         suffix_parts: List[str] = []
         for idx in range(1, min_len + 1):
@@ -257,9 +259,24 @@ class NetworkDiagramGenerator(AsyncInjectable):
                 suffix_parts.insert(0, candidate)
             else:
                 break
+        while suffix_parts and self._looks_like_interface(suffix_parts[-1]):
+            suffix_parts.pop()
         if len(suffix_parts) < 2:
-            return ""
-        return "." + ".".join(suffix_parts)
+            return []
+        return suffix_parts
+
+    def _ends_with_parts(self, name: str, parts: List[str]) -> bool:
+        split_name = name.split(".")
+        if len(split_name) <= len(parts):
+            return False
+        return split_name[-len(parts):] == parts
+
+    def _looks_like_interface(self, token: str) -> bool:
+        if not token:
+            return False
+        if token.startswith("eth") and token[3:].isdigit():
+            return True
+        return False
 
     def _network_label(self, network) -> str:
         label = network.name or "network"
