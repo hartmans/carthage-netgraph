@@ -135,10 +135,14 @@ class NetworkDiagramGenerator(AsyncInjectable):
         if not machine_nodes:
             return
 
-        fig_width = max(6.0, 1.2 * len(machine_nodes))
-        fig_height = max(4.0, 0.7 * len(machine_nodes))
+        fig_width = max(7.0, 1.4 + 0.35 * len(machine_nodes))
+        fig_height = max(4.5, 0.5 * len(machine_nodes))
         fig, ax = plt.subplots(figsize=(fig_width, fig_height))
         node_layout = self._build_node_positions(net_node, machine_nodes)
+        machine_node_size = self._machine_node_size(len(machine_nodes))
+        node_size[net_node] = machine_node_size + 6
+        for node_id in machine_nodes:
+            node_size[node_id] = machine_node_size
         Graph(
             edges,
             node_layout=node_layout,
@@ -158,17 +162,30 @@ class NetworkDiagramGenerator(AsyncInjectable):
         plt.close(fig)
 
     def _build_node_positions(self, net_node: str, machine_nodes: List[str]) -> Dict[str, tuple[float, float]]:
-        positions: Dict[str, tuple[float, float]] = {net_node: (0.0, 0.0)}
+        positions: Dict[str, tuple[float, float]] = {}
         if not machine_nodes:
+            positions[net_node] = (0.0, 0.0)
             return positions
+        vertical_step = 1.0
+        span = max(1, (len(machine_nodes) - 1))
+        top = span * vertical_step
+        net_y = top / 2.0
+        positions[net_node] = (0.0, net_y)
+        x_offset = 2.5
         if len(machine_nodes) == 1:
-            positions[machine_nodes[0]] = (1.0, 0.0)
+            positions[machine_nodes[0]] = (x_offset, net_y)
             return positions
-        y_min, y_max = -0.5, 0.5
-        step = (y_max - y_min) / (len(machine_nodes) - 1)
         for idx, node in enumerate(machine_nodes):
-            positions[node] = (1.0, y_min + idx * step)
+            y = top - idx * vertical_step
+            positions[node] = (x_offset, y)
         return positions
+
+    def _machine_node_size(self, count: int) -> float:
+        if count <= 8:
+            return 18
+        if count >= 30:
+            return 10
+        return 18 - (count - 8) * (8 / 22)
 
     def _machine_name(self, machine) -> str:
         for attr in ("name", "host"):
