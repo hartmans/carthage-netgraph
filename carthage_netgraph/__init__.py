@@ -12,6 +12,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Dict, Iterable, List
+import math
 
 from carthage import AsyncInjectable, inject, Injector
 from carthage.console import CarthageRunnerCommand
@@ -121,12 +122,14 @@ class NetworkDiagramGenerator(AsyncInjectable):
         edge_labels = {}
         machine_nodes: List[str] = []
 
+        short_names = self._abbreviate_names(membership.keys())
         for machine_name in sorted(membership):
             node_id = f"machine::{machine_name}"
             machine_nodes.append(node_id)
             edges.append((net_node, node_id))
             interfaces = membership[machine_name]
-            node_labels[node_id] = self._machine_label(machine_name, interfaces)
+            display_name = short_names.get(machine_name, machine_name)
+            node_labels[node_id] = self._machine_label(display_name, interfaces)
             node_color[node_id] = MACHINE_NODE_COLOR
             node_shape[node_id] = "o"
             node_size[node_id] = 14
@@ -135,8 +138,9 @@ class NetworkDiagramGenerator(AsyncInjectable):
         if not machine_nodes:
             return
 
-        fig_width = max(7.0, 1.4 + 0.35 * len(machine_nodes))
-        fig_height = max(4.5, 0.5 * len(machine_nodes))
+        columns = self._column_count(len(machine_nodes))
+        fig_width = max(7.0, 2.0 + columns * 2.5)
+        fig_height = max(4.5, 0.45 * min(len(machine_nodes), 15))
         fig, ax = plt.subplots(figsize=(fig_width, fig_height))
         node_layout = self._build_node_positions(net_node, machine_nodes)
         machine_node_size = self._machine_node_size(len(machine_nodes))
@@ -166,18 +170,29 @@ class NetworkDiagramGenerator(AsyncInjectable):
         if not machine_nodes:
             positions[net_node] = (0.0, 0.0)
             return positions
-        vertical_step = 1.0
-        span = max(1, (len(machine_nodes) - 1))
-        top = span * vertical_step
-        net_y = top / 2.0
-        positions[net_node] = (0.0, net_y)
-        x_offset = 2.5
-        if len(machine_nodes) == 1:
-            positions[machine_nodes[0]] = (x_offset, net_y)
-            return positions
-        for idx, node in enumerate(machine_nodes):
-            y = top - idx * vertical_step
-            positions[node] = (x_offset, y)
+        max_per_column = 15
+        column_spacing = 2.8
+        row_spacing = 1.0
+        columns = self._column_count(len(machine_nodes), max_per_column=max_per_column)
+        column_heights = [
+            len(machine_nodes[i : i + max_per_column])
+            for i in range(0, len(machine_nodes), max_per_column)
+        ]
+        max_height = max(column_heights, default=1)
+        for col, start in enumerate(range(0, len(machine_nodes), max_per_column)):
+            col_nodes = machine_nodes[start : start + max_per_column]
+            col_height = len(col_nodes)
+            y_offset = ((max_height - col_height) / 2.0) * row_spacing
+            for row, node in enumerate(col_nodes):
+                y = y_offset + row * row_spacing
+                positions[node] = ((col + 1) * column_spacing, y)
+        y_values = [coord[1] for coord in positions.values()]
+        min_y = min(y_values, default=0.0)
+        max_y = max(y_values, default=0.0)
+        center_y = (min_y + max_y) / 2.0
+        for node_id, (x, y) in list(positions.items()):
+            positions[node_id] = (x, y - center_y)
+        positions[net_node] = (0.0, 0.0)
         return positions
 
     def _machine_node_size(self, count: int) -> float:
@@ -186,6 +201,9 @@ class NetworkDiagramGenerator(AsyncInjectable):
         if count >= 30:
             return 10
         return 18 - (count - 8) * (8 / 22)
+
+    def _column_count(self, count: int, *, max_per_column: int = 15) -> int:
+        return max(1, math.ceil(count / max_per_column))
 
     def _machine_name(self, machine) -> str:
         for attr in ("name", "host"):
@@ -202,6 +220,46 @@ class NetworkDiagramGenerator(AsyncInjectable):
         if interface_list:
             return f"{name}\n({', '.join(interface_list)})"
         return name
+
+    def _abbreviate_names(self, names: Iterable[str]) -> Dict[str, str]:
+        names = list(names)
+        if not names:
+            return {}
+        suffix = self._shared_suffix(names)
+        mapping: Dict[str, str] = {}
+        counts: Dict[str, int] = {}
+        for name in names:
+            short = name
+            if suffix and name.endswith(suffix):
+                short = name[: -len(suffix)]
+                if short.endswith("."):
+                    short = short[:-1]
+            short = short or name
+            mapping[name] = short
+            counts[short] = counts.get(short, 0) + 1
+        for original, short in list(mapping.items()):
+            if counts[short] > 1:
+                mapping[original] = original
+        return mapping
+
+    def _shared_suffix(self, names: List[str]) -> str:
+        names = [n for n in names if n]
+        if not names:
+            return ""
+        split_names = [name.split(".") for name in names]
+        if any(len(parts) < 2 for parts in split_names):
+            return ""
+        min_len = min(len(parts) for parts in split_names)
+        suffix_parts: List[str] = []
+        for idx in range(1, min_len + 1):
+            candidate = split_names[0][-idx]
+            if all(parts[-idx] == candidate for parts in split_names):
+                suffix_parts.insert(0, candidate)
+            else:
+                break
+        if len(suffix_parts) < 2:
+            return ""
+        return "." + ".".join(suffix_parts)
 
     def _network_label(self, network) -> str:
         label = network.name or "network"
