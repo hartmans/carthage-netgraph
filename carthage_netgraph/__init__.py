@@ -245,12 +245,10 @@ class NetworkDiagramGenerator(AsyncInjectable):
         return mapping
 
     def _shared_suffix_parts(self, names: List[str]) -> List[str]:
-        names = [n for n in names if n]
+        names = [n for n in names if n and "." in n]
         if not names:
             return []
         split_names = [name.split(".") for name in names]
-        if any(len(parts) < 2 for parts in split_names):
-            return []
         min_len = min(len(parts) for parts in split_names)
         suffix_parts: List[str] = []
         for idx in range(1, min_len + 1):
