@@ -9,3 +9,6 @@
 name: carthage-netgraph
 package: carthage_netgraph
 python: .
+dependencies:
+  - pypi: netgraph
+  
